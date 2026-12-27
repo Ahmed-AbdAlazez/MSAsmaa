@@ -1,3 +1,5 @@
+import { skeletonCards, skeletonError } from "./components/skeleton.js";
+
 const escapeHtml = (value) => String(value ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
@@ -34,14 +36,15 @@ export function initStudentMistakesPage({ API_BASE, authHeaders, fetchJson, show
     next.addEventListener('click', () => { page += 1; load(); });
   };
   const load = async () => {
-    list.innerHTML = '<p class="text-muted">جارٍ تحميل أخطائك...</p>';
+    list.innerHTML = `<div class="loading-state"><span class="inline-spinner" aria-hidden="true"></span><span>جارٍ تحميل أخطائك...</span></div>${skeletonCards(2)}`;
     pagination.innerHTML = '';
     try {
       const data = await fetchJson(`${API_BASE}/student/mistakes?page=${page}&limit=20`, { headers: authHeaders() });
       render(data?.data?.mistakes || []);
       renderPagination(data?.data?.pagination || { page: 1, totalPages: 0 });
     } catch (_) {
-      list.innerHTML = '<p class="text-muted">تعذر تحميل الأخطاء الآن. حاولي مرة أخرى.</p>';
+      list.innerHTML = skeletonError('تعذر تحميل الأخطاء الآن. حاولي مرة أخرى.', 'إعادة المحاولة');
+      list.querySelector('.skeleton-retry-btn')?.addEventListener('click', load);
       showToast('تعذر تحميل الأخطاء الآن. حاولي مرة أخرى.', 'danger');
     }
   };

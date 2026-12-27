@@ -114,9 +114,9 @@ router.patch("/:videoId", requireAuth, requireTeacher, async (req, res) => {
     const { videoId } = req.params;
 
     // 1. Check if it's a database-backed video record (YouTube or DB video)
-    const dbVideo = await prisma.lessonVideo
-      .findUnique({ where: { id: videoId } })
-      .catch(() => null);
+    const dbVideo = await prisma.lessonVideo.findUnique({
+      where: { id: videoId },
+    });
 
     if (dbVideo) {
       const lessonId =
@@ -232,7 +232,7 @@ router.delete("/:videoId", requireAuth, requireTeacher, async (req, res) => {
     // Check if it's a database-backed video record (YouTube or DB video)
     const dbVideo = await prisma.lessonVideo.findUnique({
       where: { id: videoId },
-    }).catch(() => null);
+    });
 
     if (dbVideo) {
       await prisma.lessonVideo.delete({

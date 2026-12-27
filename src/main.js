@@ -2562,6 +2562,11 @@ document.addEventListener("DOMContentLoaded", () => {
           /* keep showing cached playlist */
         });
     } else {
+      if (durationEl) {
+        durationEl.innerHTML =
+          '<span class="loading-state loading-state-inline"><span class="inline-spinner" aria-hidden="true"></span><span>جاري تحميل الفيديو...</span></span>';
+      }
+      if (playBtn) playBtn.disabled = true;
       fetchJson(`/api/lessons/${lessonId}/videos`, {
         headers: authHeaders(),
       })
@@ -2570,7 +2575,12 @@ document.addEventListener("DOMContentLoaded", () => {
           applyVideosData(data);
         })
         .catch(() => {
-          /* endpoint errors already surface when the user presses play */
+          if (durationEl) {
+            durationEl.textContent = "تعذر تحميل معلومات الفيديو، حاولي مرة أخرى";
+          }
+        })
+        .finally(() => {
+          if (playBtn) playBtn.disabled = false;
         });
     }
 
@@ -2718,6 +2728,11 @@ document.addEventListener("DOMContentLoaded", () => {
     };
 
     const loadNotes = async () => {
+      if (notesContainer) {
+        notesContainer.innerHTML =
+          '<div class="loading-state"><span class="inline-spinner" aria-hidden="true"></span><span>جاري تحميل الملاحظات...</span></div>' +
+          skeletonRows(2);
+      }
       try {
         const data = await fetchJson(`/api/lessons/${lessonId}/notes`, {
           headers: authHeaders(),
@@ -3849,11 +3864,14 @@ const maxPdfSizeBytes = 50 * 1024 * 1024;
             );
             if (!confirmed) return;
             try {
-              await fetchJson(`/api/videos/${v.videoId}`, {
+              await fetchJson(`/api/videos/${encodeURIComponent(v.videoId)}`, {
                 method: "DELETE",
                 headers: authHeaders(),
               });
               showToast("تم حذف الفيديو بنجاح.", "success");
+              try {
+                sessionStorage.removeItem(`lessonCache:videos:${manageLesson.value}`);
+              } catch (_) {}
               loadVideosList();
             } catch (error) {
               showToast(error.message, "danger");
@@ -3897,36 +3915,43 @@ const maxPdfSizeBytes = 50 * 1024 * 1024;
       editForm.style.display = "none";
     });
 
-    document
-      .querySelector("#btn-save-edit")
-      .addEventListener("click", async () => {
-        const videoId = document.querySelector("#edit-video-id").value;
-        const body = {
-          name: document.querySelector("#edit-name").value,
-        };
-        const moveTo = document.querySelector("#edit-move-lesson").value;
-        if (moveTo) body.lessonId = moveTo;
+    const saveVideoEditBtn = document.querySelector("#btn-save-edit");
+    saveVideoEditBtn.addEventListener("click", async () => {
+      const videoId = document.querySelector("#edit-video-id").value;
+      const nameValue = (document.querySelector("#edit-name").value || "").trim();
+      if (!nameValue) {
+        showToast("اكتبي اسم الفيديو أولاً.", "warning");
+        return;
+      }
+      const body = {
+        name: nameValue,
+      };
+      const moveTo = document.querySelector("#edit-move-lesson").value;
+      if (moveTo) body.lessonId = moveTo;
 
+      saveVideoEditBtn.disabled = true;
+      try {
+        await fetchJson(`/api/videos/${encodeURIComponent(videoId)}`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            ...authHeaders(),
+          },
+          body: JSON.stringify(body),
+        });
+        showToast("تم حفظ التعديلات بنجاح.", "success");
         try {
-          await fetchJson(`/api/videos/${videoId}`, {
-            method: "PATCH",
-            headers: {
-              "Content-Type": "application/json",
-              ...authHeaders(),
-            },
-            body: JSON.stringify(body),
-          });
-          showToast("تم حفظ التعديلات بنجاح.", "success");
-          try {
-            sessionStorage.removeItem(`lessonCache:videos:${manageLesson.value}`);
-            if (moveTo) sessionStorage.removeItem(`lessonCache:videos:${moveTo}`);
-          } catch (_) {}
-          editForm.style.display = "none";
-          loadVideosList();
-        } catch (error) {
-          showToast(error.message, "danger");
-        }
-      });
+          sessionStorage.removeItem(`lessonCache:videos:${manageLesson.value}`);
+          if (moveTo) sessionStorage.removeItem(`lessonCache:videos:${moveTo}`);
+        } catch (_) {}
+        editForm.style.display = "none";
+        loadVideosList();
+      } catch (error) {
+        showToast(error.message, "danger");
+      } finally {
+        saveVideoEditBtn.disabled = false;
+      }
+    });
   }
 
   // --- Teacher dashboard: manage lesson PDF materials (rename / delete) ---
@@ -4090,6 +4115,11 @@ const maxPdfSizeBytes = 50 * 1024 * 1024;
                 },
               );
               showToast("تم حذف المادة بنجاح.", "success");
+              try {
+                sessionStorage.removeItem(
+                  `lessonCache:materials:${materialsManageLesson.value}`,
+                );
+              } catch (_) {}
               loadMaterialsManageList();
             } catch (error) {
               showToast(error.message, "danger");
@@ -4140,11 +4170,14 @@ const maxPdfSizeBytes = 50 * 1024 * 1024;
         const materialId = document.querySelector("#edit-material-id").value;
         const newTitle = document.querySelector("#edit-material-title").value;
 
-        if (!newTitle.trim()) {
+        const trimmedTitle = newTitle.trim();
+        if (!trimmedTitle) {
           showToast("اكتبي اسم المادة أولاً.", "warning");
           return;
         }
 
+        const saveMatBtn = document.querySelector("#btn-save-material-edit");
+        if (saveMatBtn) saveMatBtn.disabled = true;
         try {
           await fetchJson(`/api/materials/${encodeURIComponent(materialId)}`, {
             method: "PATCH",
@@ -4152,7 +4185,7 @@ const maxPdfSizeBytes = 50 * 1024 * 1024;
               "Content-Type": "application/json",
               ...authHeaders(),
             },
-            body: JSON.stringify({ title: newTitle }),
+            body: JSON.stringify({ title: trimmedTitle }),
           });
           showToast("تم حفظ التعديلات بنجاح.", "success");
           try {
@@ -4164,6 +4197,8 @@ const maxPdfSizeBytes = 50 * 1024 * 1024;
           loadMaterialsManageList();
         } catch (error) {
           showToast(error.message, "danger");
+        } finally {
+          if (saveMatBtn) saveMatBtn.disabled = false;
         }
       });
   }

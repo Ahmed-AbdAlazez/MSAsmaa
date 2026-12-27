@@ -3764,6 +3764,36 @@ html[data-auth="in"] .js-login-trigger:not(.footer-link) {
   to { opacity: 1; }
 }
 
+/* Reusable inline spinner shown while pages retrieve data from the database */
+.loading-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  padding: 0.65rem 0;
+  color: var(--color-text-muted);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.loading-state-inline {
+  display: inline-flex;
+  padding: 0;
+  color: inherit;
+}
+.inline-spinner {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: ui-spin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+@keyframes ui-spin {
+  to { transform: rotate(360deg); }
+}
+
 /* ==========================================================================
    CURRICULUM UNIT CARD GRID (course-biology.html)
    Replaces the old accordion with one card per unit. All hues live inside

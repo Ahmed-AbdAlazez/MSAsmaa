@@ -215,73 +215,74 @@ router.get("/:lessonId/video-url", requireAuth, async (req, res) => {
   }
 
   try {
-    // Resolve the lesson's video ID. Order:
-    //   1. In-memory cache (fast, survives within one server process)
-    //   2. Bunny title search (source of truth — works on serverless
-    //      where memory is empty, and for videos named in the dashboard)
-    let lessonVideoId = await getLessonVideoId(req.params.lessonId);
-
-    if (!lessonVideoId) {
-      lessonVideoId = await findVideoByLessonId(req.params.lessonId).catch(() => null);
-    }
-
-    if (!lessonVideoId) {
-      // Check if a YouTube video exists in the database for this lesson
-      const ytRecord = await prisma.lessonVideo.findFirst({
+    // YouTube priority: check database first and return immediately without
+    // calling Bunny when a YouTube video exists for this lesson.
+    const ytRecord = await prisma.lessonVideo
+      .findFirst({
         where: { lessonId: req.params.lessonId, videoSource: "youtube" },
         orderBy: { createdAt: "desc" },
-      }).catch(() => null);
+        select: { id: true, youtubeVideoId: true },
+      })
+      .catch(() => null);
 
-      if (ytRecord) {
-        return res.json({
-          lessonId: req.params.lessonId,
-          videoId: ytRecord.id,
-          videoSource: "youtube",
-          youtubeVideoId: ytRecord.youtubeVideoId,
-          expiresInSeconds: PLAYBACK_URL_LIFETIME_SECONDS,
-          playbackUrl: `https://www.youtube-nocookie.com/embed/${ytRecord.youtubeVideoId}?rel=0&controls=1&modestbranding=1&iv_load_policy=3`,
-        });
-      }
-
-      // 404, not 403: the user IS allowed to watch, there just isn't a video
-      // uploaded yet.
-      return res.status(404).json({
-        error: "لم يتم رفع فيديو لهذا الدرس بعد.",
+        if(ytRecord) {
+          return res.json({
+            lessonId: req.params.lessonId,
+            videoId: ytRecord.id,
+            videoSource: "youtube",
+            youtubeVideoId: ytRecord.youtubeVideoId,
+            expiresInSeconds: PLAYBACK_URL_LIFETIME_SECONDS,
+            playbackUrl: `https://www.youtube-nocookie.com/embed/${ytRecord.youtubeVideoId}?rel=0&controls=1&modestbranding=1&iv_load_policy=3`,
       });
     }
 
-    // ⚠️ CRITICAL: Check video status before giving student access
-    // Students NEVER see processing (status < 4) or failed (status >= 5) videos
-    const videoMetadata = await getVideo(lessonVideoId);
-    if (!videoMetadata || videoMetadata.status !== 4) {
-      // Return 404 (not "processing") so student sees "no video yet"
-      return res.status(404).json({
-        error: "لم يتم رفع فيديو لهذا الدرس بعد.",
-      });
-    }
+// Fallback: Bunny Stream (kept intact for any legacy Bunny-only lessons).
+let lessonVideoId = await getLessonVideoId(req.params.lessonId);
 
-    // Build the signed URL. It expires automatically, so students cannot
-    // share a working link forever.
-    const playbackUrl = generateSignedPlaybackUrl(
-      lessonVideoId,
-      PLAYBACK_URL_LIFETIME_SECONDS,
-    );
+if (!lessonVideoId) {
+  lessonVideoId = await findVideoByLessonId(req.params.lessonId).catch(() => null);
+}
 
-    return res.json({
-      lessonId: req.params.lessonId,
-      videoId: lessonVideoId,
-      expiresInSeconds: PLAYBACK_URL_LIFETIME_SECONDS,
-      playbackUrl,
-    });
+if (!lessonVideoId) {
+  // 404, not 403: the user IS allowed to watch, there just isn't a video
+  // uploaded yet.
+  return res.status(404).json({
+    error: "لم يتم رفع فيديو لهذا الدرس بعد.",
+  });
+}
+
+// ⚠️ CRITICAL: Check video status before giving student access
+// Students NEVER see processing (status < 4) or failed (status >= 5) videos
+const videoMetadata = await getVideo(lessonVideoId);
+if (!videoMetadata || videoMetadata.status !== 4) {
+  // Return 404 (not "processing") so student sees "no video yet"
+  return res.status(404).json({
+    error: "لم يتم رفع فيديو لهذا الدرس بعد.",
+  });
+}
+
+// Build the signed URL. It expires automatically, so students cannot
+// share a working link forever.
+const playbackUrl = generateSignedPlaybackUrl(
+  lessonVideoId,
+  PLAYBACK_URL_LIFETIME_SECONDS,
+);
+
+return res.json({
+  lessonId: req.params.lessonId,
+  videoId: lessonVideoId,
+  expiresInSeconds: PLAYBACK_URL_LIFETIME_SECONDS,
+  playbackUrl,
+});
   } catch (error) {
-    console.error(
-      `[video.routes] Playback URL failed for lesson ${req.params.lessonId}:`,
-      error,
-    );
-    return res.status(500).json({
-      error: "فشل إنشاء رابط التشغيل. يرجى المحاولة لاحقاً.",
-    });
-  }
+  console.error(
+    `[video.routes] Playback URL failed for lesson ${req.params.lessonId}:`,
+    error,
+  );
+  return res.status(500).json({
+    error: "فشل إنشاء رابط التشغيل. يرجى المحاولة لاحقاً.",
+  });
+}
 });
 
 /**
@@ -439,21 +440,54 @@ router.get("/:lessonId/videos", requireAuth, async (req, res) => {
   }
 
   try {
-    // 1. Fetch Bunny videos
-    const items = await findAllVideosByLessonId(req.params.lessonId).catch((err) => {
-      console.warn(`[video.routes] Bunny fetch failed for ${req.params.lessonId}:`, err.message);
-      return [];
-    });
+    // Run Bunny API call and PostgreSQL YouTube query in parallel to cut latency.
+    const [items, ytRecords] = await Promise.all([
+      findAllVideosByLessonId(req.params.lessonId).catch((err) => {
+        console.warn(
+          `[video.routes] Bunny fetch failed for ${req.params.lessonId}:`,
+          err.message,
+        );
+        return [];
+      }),
+      prisma.lessonVideo.findMany({
+        where: {
+          lessonId: req.params.lessonId,
+          videoSource: "youtube",
+        },
+        orderBy: { createdAt: "asc" },
+        select: {
+          id: true,
+          title: true,
+          description: true,
+          attachmentUrl: true,
+          youtubeVideoId: true,
+          createdAt: true,
+        },
+      }),
+    ]);
+
     const readyBunnyVideos = items.filter((video) => video.status === 4);
     const bunnyVideoIds = readyBunnyVideos.map((video) => video.guid);
+    const ytVideoIds = ytRecords.map((yt) => yt.id);
+    const allVideoIds = [...bunnyVideoIds, ...ytVideoIds];
 
-    const chapters = await prisma.videoChapter.findMany({
-      where: { videoId: { in: bunnyVideoIds } },
-      orderBy: { orderIndex: "asc" },
-    });
+    // Single round-trip to fetch chapters for BOTH Bunny and YouTube videos.
+    const chapters = allVideoIds.length
+      ? await prisma.videoChapter.findMany({
+        where: { videoId: { in: allVideoIds } },
+        orderBy: { orderIndex: "asc" },
+        select: {
+          id: true,
+          videoId: true,
+          title: true,
+          startTimeSeconds: true,
+          orderIndex: true,
+        },
+      })
+      : [];
 
     const chaptersByVideo = {};
-    bunnyVideoIds.forEach((id) => {
+    allVideoIds.forEach((id) => {
       chaptersByVideo[id] = [];
     });
     chapters.forEach((ch) => {
@@ -481,15 +515,6 @@ router.get("/:lessonId/videos", requireAuth, async (req, res) => {
       chapters: chaptersByVideo[video.guid] || [],
     }));
 
-    // 2. Fetch YouTube videos from database
-    const ytRecords = await prisma.lessonVideo.findMany({
-      where: {
-        lessonId: req.params.lessonId,
-        videoSource: "youtube",
-      },
-      orderBy: { createdAt: "asc" },
-    });
-
     const ytFormatted = ytRecords.map((yt) => ({
       videoId: yt.id,
       id: yt.id,
@@ -503,12 +528,12 @@ router.get("/:lessonId/videos", requireAuth, async (req, res) => {
       playbackUrl: `https://www.youtube-nocookie.com/embed/${yt.youtubeVideoId}?rel=0&controls=1&modestbranding=1&iv_load_policy=3`,
       embedUrl: `https://www.youtube-nocookie.com/embed/${yt.youtubeVideoId}?rel=0&controls=1&modestbranding=1&iv_load_policy=3`,
       dateUploaded: yt.createdAt,
-      chapters: [],
+      chapters: chaptersByVideo[yt.id] || [],
     }));
 
     return res.json({
       lessonId: req.params.lessonId,
-      videos: [...bunnyFormatted, ...ytFormatted],
+      videos: [...ytFormatted, ...bunnyFormatted],
     });
   } catch (error) {
     console.error(
