@@ -1,5 +1,10 @@
 const { prisma } = require("../config/db");
-const { updatePdf, deletePdf } = require("./googleDriveStorage.service.js");
+const {
+  updatePdf,
+  deletePdf,
+  isDriveReauthorizationError,
+} = require("./googleDriveStorage.service.js");
+const AppError = require("../utils/appError");
 
 function toRecord(row) {
   if (!row) return null;
@@ -58,7 +63,29 @@ async function updateMaterialTitle(materialId, newTitle, knownDriveFileId) {
   const driveFileId = knownDriveFileId || (await getMaterialDriveFileId(materialId));
   if (!driveFileId) return null;
 
-  const driveFile = await updatePdf(driveFileId, newTitle);
+  let driveFile;
+  try {
+    driveFile = await updatePdf(driveFileId, newTitle);
+  } catch (error) {
+    console.error("[materials] Drive rename failed:", {
+      materialId,
+      driveFileId,
+      message: error && error.message,
+      code: error && error.code,
+      responseError: error && error.response && error.response.data,
+    });
+    if (isDriveReauthorizationError(error)) {
+      throw new AppError(
+        "فشل تعديل اسم ملف PDF على Google Drive لأن رمز OAuth أصبح غير صالح أو أُلغي. يرجى إعادة التفويض وتحديث GOOGLE_OAUTH_REFRESH_TOKEN.",
+        500,
+      );
+    }
+    throw new AppError(
+      `فشل حفظ التعديلات على ملف PDF في Google Drive: ${(error && error.message) || "خطأ غير معروف"}`,
+      500,
+    );
+  }
+
   const row = await prisma.lessonMaterial.update({
     where: { id: String(materialId) },
     data: {

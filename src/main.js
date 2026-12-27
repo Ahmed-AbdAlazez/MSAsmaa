@@ -3194,30 +3194,10 @@ const maxPdfSizeBytes = 50 * 1024 * 1024;
     });
   }
 
-  // Video Source (Bunny vs YouTube) toggle logic in Teacher Dashboard
-  const videoSourceRadios = document.querySelectorAll(
-    'input[name="video-source-choice"]',
-  );
-  const containerBunny = document.querySelector("#container-bunny-upload");
-  const containerYouTube = document.querySelector("#container-youtube-upload");
+  // YouTube video validation in Teacher Dashboard
   const ytUrlInput = document.querySelector("#upload-youtube-url");
   const ytValidateBtn = document.querySelector("#btn-validate-youtube");
   const ytFeedback = document.querySelector("#youtube-validation-feedback");
-
-  if (videoSourceRadios.length) {
-    videoSourceRadios.forEach((radio) => {
-      radio.addEventListener("change", () => {
-        const val = radio.value;
-        if (val === "youtube") {
-          if (containerBunny) containerBunny.style.display = "none";
-          if (containerYouTube) containerYouTube.style.display = "block";
-        } else {
-          if (containerBunny) containerBunny.style.display = "block";
-          if (containerYouTube) containerYouTube.style.display = "none";
-        }
-      });
-    });
-  }
 
   if (ytValidateBtn && ytUrlInput) {
     ytValidateBtn.addEventListener("click", async () => {
@@ -3259,14 +3239,9 @@ const maxPdfSizeBytes = 50 * 1024 * 1024;
   if (uploadBtn) {
     uploadBtn.addEventListener("click", async () => {
       const titleInput = document.querySelector("#upload-title");
-      const fileInput = document.querySelector("#upload-file");
       const progressArea = document.querySelector("#upload-progress-area");
       const progressBar = document.querySelector("#upload-progress-bar");
       const statusText = document.querySelector("#upload-status-text");
-
-      const selectedSource =
-        document.querySelector('input[name="video-source-choice"]:checked')
-          ?.value || "bunny";
 
       const lessonId = lessonSelect ? lessonSelect.value : "";
       const videoName = (titleInput?.value || "").trim();
@@ -3281,218 +3256,54 @@ const maxPdfSizeBytes = 50 * 1024 * 1024;
         return;
       }
 
-      // Only teachers may upload
+      // Only teachers may add videos
       if ((localStorage.getItem("userRole") || "student") !== "teacher") {
         showToast("إضافة الفيديوهات متاح لحساب المعلمة فقط.", "danger");
         return;
       }
 
-      // 🔴 YOUTUBE FLOW
-      if (selectedSource === "youtube") {
-        const rawYtUrl = (ytUrlInput?.value || "").trim();
-        if (!rawYtUrl) {
-          showToast("ادخلي رابط فيديو يوتيوب.", "warning");
-          if (ytUrlInput) ytUrlInput.focus();
-          return;
-        }
-
-        try {
-          uploadBtn.disabled = true;
-          if (progressArea) progressArea.style.display = "block";
-          if (progressBar) progressBar.style.width = "50%";
-          if (statusText) statusText.textContent = "جاري حفظ فيديو يوتيوب...";
-          UploadFloat.show("جاري حفظ فيديو يوتيوب");
-
-          const res = await fetchJson(
-            `/api/lessons/${lessonId}/youtube-video`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json", ...authHeaders() },
-              body: JSON.stringify({
-                title: videoName,
-                youtubeUrl: rawYtUrl,
-              }),
-            },
-          );
-
-          if (progressBar) progressBar.style.width = "100%";
-          if (statusText)
-            statusText.textContent = "تم إضافة فيديو يوتيوب بنجاح ✔";
-          UploadFloat.done("تم إضافة فيديو يوتيوب بنجاح ✔");
-          showToast("تم إضافة فيديو يوتيوب بنجاح!", "success");
-
-          if (titleInput) titleInput.value = "";
-          if (ytUrlInput) ytUrlInput.value = "";
-          if (ytFeedback) ytFeedback.style.display = "none";
-
-          try {
-            sessionStorage.removeItem(`lessonCache:videos:${lessonId}`);
-          } catch (_) {}
-        } catch (error) {
-          showToast(error.message, "danger");
-          if (statusText) statusText.textContent = "فشل إضافة فيديو يوتيوب.";
-          UploadFloat.fail("فشل إضافة فيديو يوتيوب.");
-        } finally {
-          uploadBtn.disabled = false;
-        }
-        return;
-      }
-
-      // 🐰 BUNNY STREAM FLOW (UNCHANGED)
-      const file = fileInput?.files[0];
-      if (!file) {
-        showToast("من فضلك اختاري ملف الفيديو أولاً", "warning");
+      // YouTube flow
+      const rawYtUrl = (ytUrlInput?.value || "").trim();
+      if (!rawYtUrl) {
+        showToast("ادخلي رابط فيديو يوتيوب.", "warning");
+        if (ytUrlInput) ytUrlInput.focus();
         return;
       }
 
       try {
         uploadBtn.disabled = true;
-        progressArea.style.display = "block";
-        progressBar.style.width = "0%";
-        statusText.textContent = "جاري تجهيز الفيديو على سيرفر البث...";
-        UploadFloat.show("جاري رفع الفيديو");
-        UploadFloat.update(0, "جاري تجهيز الفيديو على سيرفر البث...");
+        if (progressArea) progressArea.style.display = "block";
+        if (progressBar) progressBar.style.width = "50%";
+        if (statusText) statusText.textContent = "جاري حفظ فيديو يوتيوب...";
+        UploadFloat.show("جاري حفظ فيديو يوتيوب");
 
-        // Step 1: reserve a slot on Bunny (title follows the lesson convention).
-        const prepared = await fetchJson(`/api/lessons/${lessonId}/video`, {
+        await fetchJson(`/api/lessons/${lessonId}/youtube-video`, {
           method: "POST",
           headers: { "Content-Type": "application/json", ...authHeaders() },
           body: JSON.stringify({
             title: videoName,
+            youtubeUrl: rawYtUrl,
           }),
         });
 
-        // Step 2: PUT the raw file straight to Bunny with upload progress.
-        if (swUploadAvailable) {
-          // BACKGROUND PATH: the service worker owns the big video PUT, so
-          // the teacher can browse other pages while it runs. Bunny encodes
-          // server-side afterwards regardless of who is watching.
-          const jobId =
-            typeof crypto !== "undefined" && crypto.randomUUID
-              ? crypto.randomUUID()
-              : `job-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-          const workflow = {
-            jobId,
-            kind: "video",
-            lessonId,
-            videoId: prepared.videoId,
-            label: `فيديو: ${videoName}`,
-            phase: "uploading",
-            progress: 0,
-          };
-          saveUploadWorkflow(workflow);
+        if (progressBar) progressBar.style.width = "100%";
+        if (statusText)
+          statusText.textContent = "تم إضافة فيديو يوتيوب بنجاح ✔";
+        UploadFloat.done("تم إضافة فيديو يوتيوب بنجاح ✔");
+        showToast("تم إضافة فيديو يوتيوب بنجاح!", "success");
 
-          const outcome = await startSwUploadJob({
-            id: jobId,
-            kind: "video",
-            url: prepared.uploadUrl,
-            method: "PUT",
-            headers: { AccessKey: prepared.accessKey },
-            blob: file,
-            meta: { ...workflow },
-            status: "queued",
-          });
+        if (titleInput) titleInput.value = "";
+        if (ytUrlInput) ytUrlInput.value = "";
+        if (ytFeedback) ytFeedback.style.display = "none";
 
-          if (!outcome.ok) {
-            const rawError = String(outcome.error || "");
-            if (/failed to fetch|networkerror|load failed/i.test(rawError)) {
-              throw new Error(
-                "انقطع الاتصال أثناء رفع الفيديو. تأكدي من الشبكة وحاولي مرة أخرى.",
-              );
-            }
-            throw new Error(outcome.error || "فشل رفع الملف.");
-          }
-          saveUploadWorkflow({
-            ...workflow,
-            phase: "processing",
-            progress: 100,
-          });
-        } else {
-          // INLINE FALLBACK (no service worker).
-          await new Promise((resolve, reject) => {
-            const xhr = new XMLHttpRequest();
-            xhr.open("PUT", prepared.uploadUrl);
-            xhr.setRequestHeader("AccessKey", prepared.accessKey);
-            xhr.upload.addEventListener("progress", (e) => {
-              if (e.lengthComputable) {
-                const pct = Math.round((e.loaded / e.total) * 100);
-                progressBar.style.width = pct + "%";
-                statusText.textContent = `جاري رفع الملف... ${pct}%`;
-                UploadFloat.update(pct, `جاري رفع الملف... ${pct}%`);
-              }
-            });
-            xhr.addEventListener("load", () =>
-              xhr.status >= 200 && xhr.status < 300
-                ? resolve()
-                : reject(new Error(`فشل رفع الملف (${xhr.status}).`)),
-            );
-            xhr.addEventListener("error", () =>
-              reject(new Error("انقطع الاتصال أثناء الرفع.")),
-            );
-            xhr.send(file);
-          });
-        }
-
-        statusText.textContent = "تم الرفع! جارٍ معالجة الفيديو...";
-
-        // Step 3: poll encoding status until the video is watchable.
-        // A single failed poll (network blip, radio handoff, laptop sleep)
-        // must NOT abort the flow — the upload itself already succeeded and
-        // Bunny keeps encoding. Only give up after several consecutive
-        // failures.
-        let pollFailures = 0;
-        const MAX_POLL_FAILURES = 6;
-        const poll = setInterval(async () => {
-          try {
-            const st = await fetchJson(
-              `/api/lessons/${lessonId}/video-status`,
-              { headers: authHeaders() },
-            );
-            pollFailures = 0;
-            progressBar.style.width = Math.max(st.encodeProgress || 0, 5) + "%";
-            UploadFloat.update(
-              Math.max(st.encodeProgress || 0, 5),
-              "جارٍ معالجة الفيديو...",
-            );
-
-            if (st.ready) {
-              clearInterval(poll);
-              progressBar.style.width = "100%";
-              statusText.textContent = "الفيديو جاهز ✅ — تم الرفع بنجاح";
-              showToast(
-                "تم رفع الفيديو بنجاح! الطلاب يستطيعون مشاهدته الآن.",
-                "success",
-              );
-              UploadFloat.done("الفيديو جاهز ✅");
-              uploadBtn.disabled = false;
-            } else if ([5, 6].includes(st.status)) {
-              clearInterval(poll);
-              statusText.textContent = "فشلت معالجة الفيديو.";
-              showToast("فشلت معالجة الفيديو، حاولي رفعه مرة أخرى.", "danger");
-              UploadFloat.fail("فشلت معالجة الفيديو.");
-              uploadBtn.disabled = false;
-            }
-          } catch (pollError) {
-            pollFailures += 1;
-            if (pollFailures >= MAX_POLL_FAILURES) {
-              clearInterval(poll);
-              statusText.textContent =
-                "انقطعت المراقبة أثناء معالجة الفيديو، لكن الملف مرفوع. حدّثي صفحة الدرس بعد قليل للتحقق.";
-              showToast(
-                "فقدنا الاتصال بمراقبة المعالجة. الملف مرفوع وسيظهر في الدرس عند جاهزيته.",
-                "warning",
-              );
-              UploadFloat.fail("انقطعت مراقبة المعالجة.");
-              uploadBtn.disabled = false;
-            } else {
-              statusText.textContent = `تعذر التحقق مؤقتاً — سنعيد المحاولة (${pollFailures}/${MAX_POLL_FAILURES})...`;
-            }
-          }
-        }, 5000);
+        try {
+          sessionStorage.removeItem(`lessonCache:videos:${lessonId}`);
+        } catch (_) {}
       } catch (error) {
         showToast(error.message, "danger");
-        progressArea.style.display = "none";
-        UploadFloat.fail(error.message);
+        if (statusText) statusText.textContent = "فشل إضافة فيديو يوتيوب.";
+        UploadFloat.fail("فشل إضافة فيديو يوتيوب.");
+      } finally {
         uploadBtn.disabled = false;
       }
     });
@@ -4106,6 +3917,10 @@ const maxPdfSizeBytes = 50 * 1024 * 1024;
             body: JSON.stringify(body),
           });
           showToast("تم حفظ التعديلات بنجاح.", "success");
+          try {
+            sessionStorage.removeItem(`lessonCache:videos:${manageLesson.value}`);
+            if (moveTo) sessionStorage.removeItem(`lessonCache:videos:${moveTo}`);
+          } catch (_) {}
           editForm.style.display = "none";
           loadVideosList();
         } catch (error) {
@@ -4340,6 +4155,11 @@ const maxPdfSizeBytes = 50 * 1024 * 1024;
             body: JSON.stringify({ title: newTitle }),
           });
           showToast("تم حفظ التعديلات بنجاح.", "success");
+          try {
+            sessionStorage.removeItem(
+              `lessonCache:materials:${materialsManageLesson.value}`,
+            );
+          } catch (_) {}
           materialEditForm.style.display = "none";
           loadMaterialsManageList();
         } catch (error) {

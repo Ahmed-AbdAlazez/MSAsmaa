@@ -111,7 +111,58 @@ const clean = (s) =>
  */
 router.patch("/:videoId", requireAuth, requireTeacher, async (req, res) => {
   try {
-    const video = await getVideo(req.params.videoId);
+    const { videoId } = req.params;
+
+    // 1. Check if it's a database-backed video record (YouTube or DB video)
+    const dbVideo = await prisma.lessonVideo
+      .findUnique({ where: { id: videoId } })
+      .catch(() => null);
+
+    if (dbVideo) {
+      const lessonId =
+        req.body.lessonId !== undefined
+          ? clean(req.body.lessonId) || dbVideo.lessonId
+          : dbVideo.lessonId;
+      const name =
+        req.body.name !== undefined ? clean(req.body.name) : dbVideo.title;
+      const attachmentUrl =
+        req.body.attachmentUrl !== undefined
+          ? clean(req.body.attachmentUrl)
+          : dbVideo.attachmentUrl || "";
+      const description =
+        req.body.description !== undefined
+          ? clean(req.body.description)
+          : dbVideo.description || "";
+
+      if (!name) {
+        return res.status(400).json({ error: "اسم الفيديو مطلوب ولا يمكن أن يكون فارغاً." });
+      }
+      if (!lessonId.startsWith("lesson-")) {
+        return res.status(400).json({ error: "معرف الدرس غير صالح." });
+      }
+
+      const updated = await prisma.lessonVideo.update({
+        where: { id: videoId },
+        data: {
+          lessonId,
+          title: name,
+          attachmentUrl: attachmentUrl || null,
+          description: description || null,
+        },
+      });
+
+      return res.json({
+        message: "تم حفظ التعديلات بنجاح.",
+        videoId: updated.id,
+        lessonId: updated.lessonId,
+        name: updated.title,
+        attachmentUrl: updated.attachmentUrl || "",
+        description: updated.description || "",
+      });
+    }
+
+    // 2. Fallback: Bunny Stream video
+    const video = await getVideo(videoId);
     const current = parseLessonTitle(video.title);
 
     const lessonId = clean(req.body.lessonId) || current.lessonId;
